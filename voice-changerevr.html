@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>VoiceShift – Pengubah Suara Realtime</title>
+<meta name="claude:search" content="Aplikasi web pengubah suara realtime pria ke wanita dan wanita ke pria. Memakai mikrofon, bisa merekam voice note untuk dibagikan ke WhatsApp, dan bisa diarahkan ke kabel audio virtual untuk panggilan di PC. Tampilan gelap atau terang, mirip voice changer atau pitch shifter.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--tx:#1b1b1f;--mu:#6b6b73;--ac:#5b4bdb;--ac2:#fff;--bd:#e3e1dc;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121216;--card:#1c1c22;--tx:#f0eff5;--mu:#9a9aa6;--ac:#8b7dff;--ac2:#10101a;--bd:#2b2b34}}
+:root[data-theme="dark"]{--bg:#121216;--card:#1c1c22;--tx:#f0eff5;--mu:#9a9aa6;--ac:#8b7dff;--ac2:#10101a;--bd:#2b2b34}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:22px;margin:4px 0 2px}
+p.s{color:var(--mu);margin:0 0 14px;font-size:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button,select{font:inherit;border-radius:12px;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:10px 12px}
+button{cursor:pointer}
+.pre{flex:1;min-width:30%}
+.pre.on{background:var(--ac);color:var(--ac2);border-color:var(--ac)}
+.big{width:100%;padding:14px;font-weight:600;background:var(--ac);color:var(--ac2);border-color:var(--ac)}
+.big.stop{background:#d64545;border-color:#d64545;color:#fff}
+label{display:flex;justify-content:space-between;font-size:14px;margin-top:10px}
+input[type=range]{width:100%;accent-color:var(--ac)}
+.meter{height:8px;border-radius:4px;background:var(--bd);overflow:hidden;margin-top:10px}
+#lv{height:100%;width:0;background:var(--ac);transition:width .05s}
+.note{font-size:13px;color:var(--mu)}
+.warn{font-size:13px;color:#b7791f}
+audio{width:100%;margin-top:8px}
+a.btn{display:inline-block;text-decoration:none;font-size:16px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>VoiceShift</h1>
+<p class="s">Ubah suara pria ↔ wanita secara realtime lewat mikrofon.</p>
+
+<div class="card">
+<div class="row" id="presets">
+<button class="pre" data-st="-6" data-f="-0.7">Wanita → Pria</button>
+<button class="pre" data-st="6" data-f="0.7">Pria → Wanita</button>
+<button class="pre on" data-st="0" data-f="0">Asli</button>
+</div>
+<label><span>Nada (semiton)</span><b id="vst">0</b></label>
+<input type="range" id="st" min="-12" max="12" step="0.5" value="0">
+<label><span>Karakter suara (berat ↔ cerah)</span><b id="vf">0</b></label>
+<input type="range" id="fm" min="-1" max="1" step="0.05" value="0">
+</div>
+
+<div class="card">
+<button class="big" id="go">🎙️ Mulai</button>
+<p class="warn" id="msg"></p>
+<div class="meter"><div id="lv"></div></div>
+<label style="margin-top:12px"><span>Dengar hasil suara (monitor)</span><input type="checkbox" id="mon"></label>
+<p class="warn">Pakai headset saat monitor aktif agar tidak berdengung (feedback).</p>
+<div id="sinkBox" class="hide">
+<label><span>Output suara</span></label>
+<select id="sink" style="width:100%"></select>
+<p class="note">Di PC, pilih kabel audio virtual (mis. VB-Cable) lalu jadikan itu mikrofon di WhatsApp Desktop/Web untuk panggilan realtime.</p>
+</div>
+</div>
+
+<div class="card">
+<div class="row">
+<button class="pre" id="rec" disabled>⏺ Rekam voice note</button>
+</div>
+<div id="out" class="hide">
+<audio id="pl" controls></audio>
+<div class="row" style="margin-top:8px">
+<a class="btn" id="dl"><button type="button">⬇ Simpan</button></a>
+<button id="sh">📤 Bagikan ke WhatsApp</button>
+</div>
+<p class="note">Di menu bagikan pilih WhatsApp, lalu kirim sebagai file audio.</p>
+</div>
+</div>
+
+<p class="note">Pemrosesan berjalan di perangkat Anda. Audio tidak diunggah ke server. Gunakan hanya dengan etika dan jangan untuk menipu atau menyamar sebagai orang lain.</p>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const say=t=>{$('msg').textContent=t};
+window.addEventListener('error',e=>say('Error: '+e.message));
+let ctx,sp,src,stream,dest,an,flt={},mg,rec,chunks=[],blob,ext='webm',running=false;
+const N=16384;
+const st={buf:new Float32Array(N),w:0,ph:0,ratio:1};
+
+function setParams(){
+  const s=+$('st').value,f=+$('fm').value;
+  $('vst').textContent=s;$('vf').textContent=f;
+  st.ratio=Math.pow(2,s/12);
+  if(flt.lo){
+    flt.lo.gain.value=-f*6;
+    flt.pk.gain.value=f*5;
+    flt.hi.gain.value=f*4;
+  }
+}
+$('st').oninput=$('fm').oninput=()=>{document.querySelectorAll('.pre').forEach(b=>b.classList.remove('on'));setParams()};
+document.querySelectorAll('#presets .pre').forEach(b=>b.onclick=()=>{
+  $('st').value=b.dataset.st;$('fm').value=b.dataset.f;setParams();
+  document.querySelectorAll('#presets .pre').forEach(x=>x.classList.remove('on'));b.classList.add('on');
+});
+
+function shift(e){
+  const x=e.inputBuffer.getChannelData(0),y=e.outputBuffer.getChannelData(0);
+  const W=0.05*ctx.sampleRate,inc=(1-st.ratio)/W,b=st.buf;
+  for(let n=0;n<x.length;n++){
+    b[st.w]=x[n];let o=0;
+    for(let k=0;k<2;k++){
+      const ph=(st.ph+k*0.5)%1;
+      let rp=st.w-(ph*W+1);if(rp<0)rp+=N;
+      const i0=rp|0,fr=rp-i0,i1=(i0+1)%N;
+      const s=b[i0]*(1-fr)+b[i1]*fr,g=Math.sin(Math.PI*ph);
+      o+=s*g*g;
+    }
+    y[n]=o;
+    st.w=(st.w+1)%N;
+    st.ph+=inc;if(st.ph>=1)st.ph-=1;if(st.ph<0)st.ph+=1;
+  }
+}
+
+async function start(){
+  say('Meminta akses mikrofon…');
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  }catch(e){say('Mikrofon tidak bisa diakses ('+(e.name||'error')+'). Halaman ini mungkin diblokir untuk mikrofon di sini. Unduh file HTML dan buka di Chrome, atau izinkan mikrofon di pengaturan situs.');return}
+  ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+  try{await ctx.resume()}catch(e){}
+  src=ctx.createMediaStreamSource(stream);
+  const hp=ctx.createBiquadFilter();hp.type='highpass';hp.frequency.value=80;
+  sp=ctx.createScriptProcessor(1024,1,1);sp.onaudioprocess=shift;
+  flt.lo=ctx.createBiquadFilter();flt.lo.type='lowshelf';flt.lo.frequency.value=300;
+  flt.pk=ctx.createBiquadFilter();flt.pk.type='peaking';flt.pk.frequency.value=2500;flt.pk.Q.value=0.8;
+  flt.hi=ctx.createBiquadFilter();flt.hi.type='highshelf';flt.hi.frequency.value=6000;
+  const comp=ctx.createDynamicsCompressor();
+  an=ctx.createAnalyser();an.fftSize=512;
+  dest=ctx.createMediaStreamDestination();
+  src.connect(hp);hp.connect(sp);sp.connect(flt.lo);flt.lo.connect(flt.pk);flt.pk.connect(flt.hi);flt.hi.connect(comp);
+  comp.connect(an);comp.connect(dest);
+  mg=ctx.createGain();mg.gain.value=$('mon').checked?1:0;comp.connect(mg);mg.connect(ctx.destination);
+  setParams();running=true;say('');
+  $('go').textContent='⏹ Berhenti';$('go').classList.add('stop');$('rec').disabled=false;
+  meter();
+  if(ctx.setSinkId){$('sinkBox').classList.remove('hide');devices()}
+}
+function stop(){
+  if(rec&&rec.state==='recording')rec.stop();
+  stream.getTracks().forEach(t=>t.stop());ctx.close();
+  running=false;$('go').textContent='🎙️ Mulai';$('go').classList.remove('stop');$('rec').disabled=true;$('lv').style.width='0';
+}
+$('go').onclick=()=>running?stop():start();
+$('mon').onchange=()=>{if(mg)mg.gain.value=$('mon').checked?1:0};
+
+function meter(){
+  if(!running)return;
+  const d=new Uint8Array(an.fftSize);an.getByteTimeDomainData(d);
+  let m=0;for(const v of d)m=Math.max(m,Math.abs(v-128));
+  $('lv').style.width=Math.min(100,m/128*140)+'%';
+  requestAnimationFrame(meter);
+}
+async function devices(){
+  try{
+    const l=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audiooutput');
+    $('sink').innerHTML=l.map(d=>`<option value="${d.deviceId}">${d.label||'Output '+d.deviceId.slice(0,4)}</option>`).join('');
+  }catch(e){}
+}
+$('sink').onchange=()=>ctx.setSinkId($('sink').value).catch(()=>say('Gagal memilih output.'));
+
+$('rec').onclick=()=>{
+  if(rec&&rec.state==='recording'){rec.stop();return}
+  const types=['audio/mp4','audio/ogg;codecs=opus','audio/webm;codecs=opus'];
+  const mt=types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||'';
+  ext=mt.includes('mp4')?'m4a':mt.includes('ogg')?'ogg':'webm';
+  chunks=[];rec=new MediaRecorder(dest.stream,mt?{mimeType:mt}:{});
+  rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  rec.onstop=()=>{
+    blob=new Blob(chunks,{type:rec.mimeType||'audio/webm'});
+    const u=URL.createObjectURL(blob);
+    $('pl').src=u;$('dl').href=u;$('dl').download='voice-note.'+ext;
+    $('out').classList.remove('hide');$('rec').textContent='⏺ Rekam voice note';
+  };
+  rec.start();$('rec').textContent='⏹ Hentikan rekaman';
+};
+$('sh').onclick=async()=>{
+  const f=new File([blob],'voice-note.'+ext,{type:blob.type});
+  if(navigator.canShare&&navigator.canShare({files:[f]})){
+    try{await navigator.share({files:[f]})}catch(e){}
+  }else say('Perangkat tidak mendukung berbagi langsung. Gunakan tombol Simpan lalu kirim lewat WhatsApp.');
+};
+</script>
+</body>
+</html>
